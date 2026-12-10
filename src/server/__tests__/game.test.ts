@@ -25,7 +25,8 @@ beforeEach(async () => {
     revealMs: 40,
     startDelayMs: 0,
     guessCooldownMs: 0,
-    fetchTitle: async (videoId) => TITLES[videoId] ?? null
+    fetchTitle: async (videoId) => TITLES[videoId] ?? null,
+    fetchPlaylist: async (listId) => (listId === 'PLaaaaaaaaaaaaaaaa' ? Object.keys(TITLES) : [])
   });
   await new Promise<void>((resolve) => httpServer.listen(0, resolve));
   url = `http://127.0.0.1:${(httpServer.address() as AddressInfo).port}`;
@@ -160,6 +161,22 @@ describe('game server', () => {
     const lobby = stateWhere(guest, (state) => state.phase === 'lobby');
     host.emit('back_to_lobby');
     expect((await lobby).playlistCount).toBe(2);
+  });
+
+  it('expands a playlist link and drops videos the host reports as unplayable', async () => {
+    const { host, session } = await createRoom();
+    const { socket: guest } = await joinRoom(session.code, 'Guest');
+
+    const preview = once<PlaylistPreview>(host, 'playlist_preview');
+    host.emit('set_playlist', { playlistInput: 'https://www.youtube.com/playlist?list=PLaaaaaaaaaaaaaaaa' });
+    expect((await preview).items.map((item) => item.videoId)).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+
+    guest.emit('drop_unplayable', { videoIds: ['aaaaaaaaaaa', 'bbbbbbbbbbb'] });
+    const trimmed = once<PlaylistPreview>(host, 'playlist_preview');
+    const state = stateWhere(guest, (next) => next.playlistCount === 1);
+    host.emit('drop_unplayable', { videoIds: ['aaaaaaaaaaa', 42, 'zzzzzzzzzzz'] });
+    expect(await trimmed).toMatchObject({ unplayable: 1, items: [{ videoId: 'bbbbbbbbbbb' }] });
+    await state;
   });
 
   it('lets the host skip a round without awarding a point', async () => {

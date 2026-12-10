@@ -21,7 +21,7 @@ interface YouTubePlayerProps {
 
 let apiReadyPromise: Promise<void> | null = null;
 
-function ensureApiReady(): Promise<void> {
+export function ensureApiReady(): Promise<void> {
   if (window.YT?.Player) return Promise.resolve();
 
   if (!apiReadyPromise) {

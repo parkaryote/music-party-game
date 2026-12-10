@@ -14,7 +14,14 @@ import {
   RoomSettings,
   SessionInfo
 } from '../shared/types.js';
-import { fetchTitleFromOEmbed, hydrateTitles, parsePlaylistInput, TitleFetcher } from './youtube.js';
+import {
+  fetchPlaylistVideoIds,
+  fetchTitleFromOEmbed,
+  hydrateTitles,
+  PlaylistFetcher,
+  resolvePlaylistInput,
+  TitleFetcher
+} from './youtube.js';
 
 interface PlayerRecord {
   id: string;
@@ -51,6 +58,7 @@ export interface GameOptions {
   playerReclaimMs?: number;
   cleanupIntervalMs?: number;
   fetchTitle?: TitleFetcher;
+  fetchPlaylist?: PlaylistFetcher;
 }
 
 export interface GameHandle {
@@ -78,6 +86,7 @@ export function attachGame(io: Server, options: GameOptions = {}): GameHandle {
   const guessCooldownMs = options.guessCooldownMs ?? 800;
   const playerReclaimMs = options.playerReclaimMs ?? 1000 * 60 * 2;
   const fetchTitle = options.fetchTitle ?? fetchTitleFromOEmbed;
+  const fetchPlaylist = options.fetchPlaylist ?? fetchPlaylistVideoIds;
 
   const rooms = new Map<string, Room>();
   /** socket id -> seat */
@@ -332,9 +341,6 @@ export function attachGame(io: Server, options: GameOptions = {}): GameHandle {
       if (!ctx || !ctx.isHost || ctx.room.phase !== 'lobby') return;
       const { room } = ctx;
 
-      const parsed = parsePlaylistInput(asString(payload.playlistInput, LIMITS.playlistInputLength));
-      if (parsed.length === 0) return fail('올바른 YouTube 주소나 영상 ID를 찾지 못했습니다.');
-
       room.settings = {
         startSeconds: clampInt(payload.startSeconds, 0, LIMITS.startSecondsMax, DEFAULT_SETTINGS.startSeconds),
         roundSeconds: clampInt(
@@ -348,6 +354,11 @@ export function attachGame(io: Server, options: GameOptions = {}): GameHandle {
       // Title lookups are slow; if the host saves again meanwhile, only the latest result wins.
       room.playlistRequest += 1;
       const request = room.playlistRequest;
+      const parsed = await resolvePlaylistInput(
+        asString(payload.playlistInput, LIMITS.playlistInputLength),
+        fetchPlaylist
+      );
+      if (parsed.length === 0) return fail('올바른 YouTube 주소나 영상 ID를 찾지 못했습니다.');
       const { items, skipped } = await hydrateTitles(parsed, fetchTitle);
       if (rooms.get(room.code) !== room || room.playlistRequest !== request || room.phase !== 'lobby') return;
 
@@ -357,6 +368,22 @@ export function attachGame(io: Server, options: GameOptions = {}): GameHandle {
       room.playlist = items;
       emitState(room);
       socket.emit('playlist_preview', buildPreview(items, skipped));
+    });
+
+    // The host's browser tries each video once and reports the ones it cannot play.
+    on('drop_unplayable', (payload) => {
+      const ctx = context(socket);
+      if (!ctx || !ctx.isHost || ctx.room.phase !== 'lobby') return;
+      const { room } = ctx;
+      const reported = Array.isArray(payload.videoIds) ? payload.videoIds.slice(0, LIMITS.playlistItems) : [];
+      const drop = new Set(reported.filter((id): id is string => typeof id === 'string'));
+      const kept = room.playlist.filter((item) => !drop.has(item.videoId));
+      const removed = room.playlist.length - kept.length;
+      if (removed === 0) return;
+
+      room.playlist = kept;
+      emitState(room);
+      socket.emit('playlist_preview', { ...buildPreview(kept, 0), unplayable: removed });
     });
 
     on('start_game', () => {

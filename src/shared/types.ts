@@ -63,6 +63,8 @@ export interface PlaylistPreview {
   items: Array<{ videoId: string; title: string; answers: string[] }>;
   /** Entries dropped because no title could be fetched and no answer was given. */
   skipped: number;
+  /** Videos the host's browser found it cannot play (embedding blocked, removed…) and dropped. */
+  unplayable?: number;
 }
 
 export type GuessFeedbackKind = 'correct' | 'wrong' | 'too_fast' | 'closed';

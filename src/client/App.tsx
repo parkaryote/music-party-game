@@ -11,6 +11,7 @@ import {
 } from '../shared/types';
 import { useSocket } from './hooks/useSocket';
 import { YouTubePlayer } from './components/YouTubePlayer';
+import { describePlayerError, findUnplayable } from './playability';
 import './styles.css';
 
 type Tone = 'neutral' | 'good' | 'bad';
@@ -182,14 +183,60 @@ function Lobby({
   const [startSeconds, setStartSeconds] = useState(state.settings.startSeconds);
   const [roundSeconds, setRoundSeconds] = useState(state.settings.roundSeconds);
   const [saving, setSaving] = useState(false);
+  const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
+  const awaitingSave = useRef(false);
+  const checkAbort = useRef<AbortController | null>(null);
+
+  useEffect(() => () => checkAbort.current?.abort(), []);
 
   useEffect(() => {
     // The server answers a save with either a preview or an error.
-    const onPreview = () => {
+    const onPreview = (next: PlaylistPreview) => {
       setSaving(false);
-      onFeedback({ message: '플레이리스트를 저장했습니다. 준비되면 게임을 시작하세요.', tone: 'good' });
+      if (!awaitingSave.current) return;
+      awaitingSave.current = false;
+
+      // Try every video once here, in the host's browser, and drop the ones that cannot play.
+      checkAbort.current?.abort();
+      const abort = new AbortController();
+      checkAbort.current = abort;
+      const ids = next.items.map((item) => item.videoId);
+      setChecking({ done: 0, total: ids.length });
+      onFeedback({ message: '재생할 수 있는 영상인지 확인하는 중…', tone: 'neutral' });
+
+      findUnplayable(ids, (done, total) => setChecking({ done, total }), abort.signal)
+        .then((unplayable) => {
+          if (abort.signal.aborted) return;
+          if (unplayable.length === 0) {
+            onFeedback({ message: `플레이리스트 ${ids.length}곡을 저장했습니다. 준비되면 게임을 시작하세요.`, tone: 'good' });
+          } else if (unplayable.length === ids.length) {
+            onFeedback({
+              message:
+                '넣은 영상이 모두 YouTube 밖에서는 재생이 막혀 있습니다. 공식 뮤직비디오 대신 가사 영상이나 음원(Topic) 영상으로 바꿔 보세요.',
+              tone: 'bad'
+            });
+            socket.emit('drop_unplayable', { videoIds: unplayable });
+          } else {
+            onFeedback({
+              message: `재생이 막힌 ${unplayable.length}곡을 빼고 ${ids.length - unplayable.length}곡을 저장했습니다.`,
+              tone: 'good'
+            });
+            socket.emit('drop_unplayable', { videoIds: unplayable });
+          }
+        })
+        .catch(() => {
+          if (!abort.signal.aborted) {
+            onFeedback({ message: '플레이리스트를 저장했습니다. (재생 가능 여부는 확인하지 못했습니다)', tone: 'neutral' });
+          }
+        })
+        .finally(() => {
+          if (!abort.signal.aborted) setChecking(null);
+        });
     };
-    const onError = () => setSaving(false);
+    const onError = () => {
+      awaitingSave.current = false;
+      setSaving(false);
+    };
     socket.on('playlist_preview', onPreview);
     socket.on('error_message', onError);
     return () => {
@@ -217,7 +264,8 @@ function Lobby({
       return;
     }
     setSaving(true);
-    onFeedback({ message: '영상 제목을 불러오는 중…', tone: 'neutral' });
+    awaitingSave.current = true;
+    onFeedback({ message: '영상 목록과 제목을 불러오는 중…', tone: 'neutral' });
     socket.emit('set_playlist', { playlistInput, startSeconds, roundSeconds });
   };
 
@@ -234,7 +282,8 @@ function Lobby({
           placeholder={'https://www.youtube.com/watch?v=...\nhttps://youtu.be/... | 직접 정한 정답'}
         />
         <p className="muted small">
-          YouTube 주소나 영상 ID를 한 줄에 하나씩 (최대 {LIMITS.playlistItems}곡). 정답은 영상 제목에서 자동으로 뽑고,
+          YouTube 영상 주소, 재생목록 주소, 영상 ID를 한 줄에 하나씩 (최대 {LIMITS.playlistItems}곡). 재생목록은 공개 또는
+          일부 공개여야 합니다. 정답은 영상 제목에서 자동으로 뽑고,
           <code> 주소 | 정답 </code> 형식으로 직접 정할 수도 있습니다.
         </p>
         <div className="row">
@@ -261,15 +310,17 @@ function Lobby({
             />
           </div>
         </div>
-        <button type="submit" className="secondary" disabled={saving}>
-          {saving ? '불러오는 중…' : '플레이리스트 저장'}
+        <button type="submit" className="secondary" disabled={saving || checking !== null}>
+          {saving ? '불러오는 중…' : checking ? `재생 확인 중 ${checking.done}/${checking.total}` : '플레이리스트 저장'}
         </button>
       </form>
 
       {preview && preview.items.length > 0 && (
         <details className="preview" open>
           <summary>
-            저장된 곡 {preview.items.length}곡{preview.skipped > 0 && ` (제목을 못 가져온 ${preview.skipped}곡 제외)`}
+            저장된 곡 {preview.items.length}곡
+            {preview.skipped > 0 && ` (제목을 못 가져온 ${preview.skipped}곡 제외)`}
+            {(preview.unplayable ?? 0) > 0 && ` (재생이 막힌 ${preview.unplayable}곡 제외)`}
           </summary>
           <p className="muted small">방장에게만 보입니다. 인정되는 정답을 확인하세요.</p>
           <ol>
@@ -283,7 +334,7 @@ function Lobby({
         </details>
       )}
 
-      <button disabled={state.playlistCount === 0} onClick={() => socket.emit('start_game')}>
+      <button disabled={state.playlistCount === 0 || saving || checking !== null} onClick={() => socket.emit('start_game')}>
         게임 시작 ({state.playlistCount}곡)
       </button>
     </div>
@@ -299,7 +350,7 @@ function App() {
   const [log, setLog] = useState<GuessLogEntry[]>([]);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [guess, setGuess] = useState('');
-  const [playerError, setPlayerError] = useState(false);
+  const [playerError, setPlayerError] = useState<number | null>(null);
   const [sound, setSound] = useState(() => readStored<{ muted: boolean; volume: number }>(sessionStorage, SOUND_KEY) ?? { muted: true, volume: 70 });
   const rejoining = useRef(false);
   const guessInput = useRef<HTMLInputElement | null>(null);
@@ -375,13 +426,22 @@ function App() {
     // New round: clear the previous round's guesses and messages.
     setLog([]);
     setGuess('');
-    setPlayerError(false);
+    setPlayerError(null);
     setFeedback(null);
   }, [roundKey]);
 
   useEffect(() => {
     if (state?.phase === 'playing') guessInput.current?.focus();
   }, [state?.phase, roundKey]);
+
+  const hostNickname = state?.hostNickname;
+  const phase = state?.phase;
+  useEffect(() => {
+    // Nobody can guess a song that does not play: the host's client moves the room along.
+    if (playerError === null || phase !== 'playing' || !session || hostNickname !== session.nickname) return;
+    const timer = window.setTimeout(() => socket.emit('skip_round'), 2500);
+    return () => window.clearTimeout(timer);
+  }, [playerError, phase, hostNickname, session, socket, roundKey]);
 
   const rawSecondsLeft = useSecondsLeft(state?.phase === 'playing' ? state.roundEndsAt : undefined, clockOffset);
   // The short lead-in before playback starts should not show as extra time.
@@ -468,14 +528,14 @@ function App() {
                   muted={sound.muted}
                   volume={sound.volume}
                   concealed={state.phase === 'playing'}
-                  onError={() => setPlayerError(true)}
+                  onError={setPlayerError}
                 />
               )}
 
-              {playerError && (
+              {playerError !== null && (
                 <p className="feedback bad">
-                  이 영상은 재생할 수 없습니다 (삭제되었거나 외부 재생이 막힌 영상).
-                  {isHost ? ' 아래 버튼으로 건너뛰세요.' : ' 방장이 건너뛸 때까지 기다려 주세요.'}
+                  {describePlayerError(playerError)}
+                  {state.phase === 'playing' && ' 곧 다음 곡으로 넘어갑니다.'}
                 </p>
               )}
 

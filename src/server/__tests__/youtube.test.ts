@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hydrateTitles, parsePlaylistInput } from '../youtube.js';
+import { hydrateTitles, parsePlaylistInput, resolvePlaylistInput } from '../youtube.js';
 
 describe('parsePlaylistInput', () => {
   it('reads URLs, short links, shorts and bare IDs', () => {
@@ -50,6 +50,45 @@ describe('hydrateTitles', () => {
     expect(items).toEqual([
       { videoId: 'aaaaaaaaaaa', title: 'Artist - Song', author: 'Artist' },
       { videoId: 'ccccccccccc', title: 'My Answer', answerOverride: 'My Answer' }
+    ]);
+  });
+});
+
+describe('resolvePlaylistInput', () => {
+  const fetchPlaylist = async (listId: string) =>
+    listId === 'PLaaaaaaaaaaaaaaaa' ? ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc'] : [];
+
+  it('expands playlist links into their videos, keeping order and removing duplicates', async () => {
+    const items = await resolvePlaylistInput(
+      [
+        'ddddddddddd',
+        'https://www.youtube.com/watch?v=bbbbbbbbbbb&list=PLaaaaaaaaaaaaaaaa&index=2',
+        'https://www.youtube.com/playlist?list=PLaaaaaaaaaaaaaaaa'
+      ].join('\n'),
+      fetchPlaylist
+    );
+    expect(items.map((item) => item.videoId)).toEqual(['ddddddddddd', 'aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']);
+  });
+
+  it('falls back to the linked video when the playlist cannot be read', async () => {
+    const items = await resolvePlaylistInput('https://youtu.be/eeeeeeeeeee?list=PLprivate0000000', fetchPlaylist);
+    expect(items.map((item) => item.videoId)).toEqual(['eeeeeeeeeee']);
+  });
+
+  it('does not expand mixes or lines with an explicit answer', async () => {
+    let calls = 0;
+    const counting = async () => {
+      calls += 1;
+      return ['aaaaaaaaaaa'];
+    };
+    const items = await resolvePlaylistInput(
+      'https://www.youtube.com/watch?v=fffffffffff&list=RDfffffffffff\nhttps://www.youtube.com/watch?v=ggggggggggg&list=PLaaaaaaaaaaaaaaaa | My Song',
+      counting
+    );
+    expect(calls).toBe(0);
+    expect(items).toEqual([
+      { videoId: 'fffffffffff', title: 'fffffffffff' },
+      { videoId: 'ggggggggggg', title: 'ggggggggggg', answerOverride: 'My Song' }
     ]);
   });
 });
