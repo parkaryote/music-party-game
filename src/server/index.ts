@@ -38,7 +38,22 @@ if (existsSync(path.join(clientDist, 'index.html'))) {
   });
 }
 
-const port = Number(process.env.PORT || 3000);
+// 3210 by default: 3000 is where most other dev servers live, and a clash there leaves
+// the client stuck on "connecting" with no visible error.
+const port = Number(process.env.PORT || 3210);
+
+httpServer.on('error', (error: NodeJS.ErrnoException) => {
+  if (error.code === 'EADDRINUSE') {
+    console.error(
+      `\n[게임 서버] ${port}번 포트를 다른 프로그램이 쓰고 있어 시작하지 못했습니다.\n` +
+        `그 프로그램을 끄거나, 다른 포트로 실행하세요:  PORT=3333 npm run dev  (Windows PowerShell: $env:PORT=3333; npm run dev)\n`
+    );
+  } else {
+    console.error('[게임 서버] 시작하지 못했습니다:', error);
+  }
+  process.exit(1);
+});
+
 httpServer.listen(port, () => {
-  console.log(`Server listening on http://localhost:${port}`);
+  console.log(`[게임 서버] http://localhost:${port} 에서 실행 중`);
 });

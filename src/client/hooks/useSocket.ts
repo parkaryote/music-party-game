@@ -5,21 +5,34 @@ import { io, Socket } from 'socket.io-client';
 // component) keeps React StrictMode's double-mount in development from tearing it down.
 const socket: Socket = io({ autoConnect: false });
 
-export function useSocket(): { socket: Socket; connected: boolean } {
+export function useSocket(): { socket: Socket; connected: boolean; failing: boolean } {
   const [connected, setConnected] = useState(socket.connected);
+  /** True once several connection attempts in a row have failed. */
+  const [failing, setFailing] = useState(false);
 
   useEffect(() => {
-    const onConnect = () => setConnected(true);
+    let failures = 0;
+    const onConnect = () => {
+      failures = 0;
+      setFailing(false);
+      setConnected(true);
+    };
     const onDisconnect = () => setConnected(false);
+    const onConnectError = () => {
+      failures += 1;
+      if (failures >= 3) setFailing(true);
+    };
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
+    socket.on('connect_error', onConnectError);
     socket.connect();
 
     return () => {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
+      socket.off('connect_error', onConnectError);
     };
   }, []);
 
-  return { socket, connected };
+  return { socket, connected, failing };
 }

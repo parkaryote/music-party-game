@@ -1,7 +1,8 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-const serverTarget = `http://localhost:${process.env.PORT || 3000}`;
+// 127.0.0.1 rather than localhost: on some systems localhost resolves to IPv6 first and the proxy cannot connect.
+const serverTarget = `http://127.0.0.1:${process.env.PORT || 3210}`;
 
 export default defineConfig({
   plugins: [react()],

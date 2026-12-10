@@ -69,7 +69,17 @@ function useSecondsLeft(endsAt: number | undefined, clockOffset: number): number
   return Math.max(0, Math.ceil((endsAt - (Date.now() + clockOffset)) / 1000));
 }
 
-function Landing({ socket, connected, onFeedback }: { socket: Socket; connected: boolean; onFeedback: (feedback: Feedback) => void }) {
+function Landing({
+  socket,
+  connected,
+  failing,
+  onFeedback
+}: {
+  socket: Socket;
+  connected: boolean;
+  failing: boolean;
+  onFeedback: (feedback: Feedback) => void;
+}) {
   const [nickname, setNickname] = useState(() => readStored<string>(localStorage, NICKNAME_KEY) ?? '');
   const [roomCode, setRoomCode] = useState(() =>
     (new URLSearchParams(window.location.search).get('room') ?? '').toUpperCase().slice(0, 6)
@@ -139,7 +149,13 @@ function Landing({ socket, connected, onFeedback }: { socket: Socket; connected:
           참가하기
         </button>
       </div>
-      {!connected && <p className="muted">서버에 연결하는 중…</p>}
+      {!connected && !failing && <p className="muted">서버에 연결하는 중…</p>}
+      {!connected && failing && (
+        <p className="feedback bad" role="alert">
+          게임 서버에 연결하지 못하고 있습니다. <code>npm run dev</code> 를 실행한 터미널에 오류가 없는지, 그리고
+          <code>[게임 서버] … 에서 실행 중</code> 이라는 줄이 보이는지 확인해 주세요. 계속 다시 시도하는 중입니다.
+        </p>
+      )}
     </form>
   );
 }
@@ -342,7 +358,7 @@ function Lobby({
 }
 
 function App() {
-  const { socket, connected } = useSocket();
+  const { socket, connected, failing } = useSocket();
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [state, setState] = useState<PublicRoomState | null>(null);
   const [clockOffset, setClockOffset] = useState(0);
@@ -450,7 +466,7 @@ function App() {
   if (!state || !session) {
     return (
       <main className="layout narrow">
-        <Landing socket={socket} connected={connected} onFeedback={setFeedback} />
+        <Landing socket={socket} connected={connected} failing={failing} onFeedback={setFeedback} />
         {feedback && <p className={`feedback ${feedback.tone}`} role="status">{feedback.message}</p>}
       </main>
     );

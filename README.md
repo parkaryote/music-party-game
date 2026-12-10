@@ -13,13 +13,15 @@ npm install
 npm run dev
 ```
 
-브라우저에서 `http://localhost:5173` 을 엽니다. 게임 서버는 `http://localhost:3000` 에서 돌고, Vite 개발 서버가 소켓 요청을 그쪽으로 넘겨줍니다. 혼자 시험해 보려면 탭을 2~3개 열어 각각 다른 닉네임으로 접속하세요.
+브라우저에서 `http://localhost:5173` 을 엽니다. 게임 서버는 `http://localhost:3210` 에서 돌고, Vite 개발 서버가 소켓 요청을 그쪽으로 넘겨줍니다. 혼자 시험해 보려면 탭을 2~3개 열어 각각 다른 닉네임으로 접속하세요.
+
+화면에 "서버에 연결하는 중…" 만 계속 뜨면 게임 서버가 켜지지 않은 것입니다. 터미널에 `[게임 서버] … 에서 실행 중` 줄이 있는지 확인하고, 포트가 겹친다는 오류가 보이면 `PORT=3333 npm run dev` 처럼 다른 포트로 실행하세요 (Windows PowerShell: `$env:PORT=3333; npm run dev`).
 
 ### 프로덕션
 
 ```bash
 npm run build
-npm start        # http://localhost:3000 (PORT 로 변경 가능)
+npm start        # http://localhost:3210 (PORT 로 변경 가능)
 ```
 
 빌드된 서버가 클라이언트 정적 파일까지 함께 제공합니다. 클라이언트를 다른 도메인에서 띄울 때만 `CLIENT_ORIGIN=https://example.com` (쉼표로 여러 개) 을 지정하세요.
